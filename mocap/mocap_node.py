@@ -22,7 +22,8 @@ class Mocap(Node):
         self.declare_parameter('dpos_mocap2map.x', 0.0)
         self.declare_parameter('dpos_mocap2map.y', 0.0)
         self.declare_parameter('dpos_mocap2map.z', 0.0)
-        self.declare_parameter('robot_name', '0')
+        self.declare_parameter('robot_names', ['0'])
+        self.declare_parameter('robot_namespaces', ['/robot_0'])
         self.declare_parameter('filter_time_const', 0.0)
         self.declare_parameter('mocap_freq', 100.0)
         self.declare_parameter('odom_msg_name', 'odom')
@@ -32,17 +33,25 @@ class Mocap(Node):
         dz = self.get_parameter('dpos_mocap2map.z').get_parameter_value().double_value
         self.dr_mocap2map = np.array([dx, dy, dz])
 
-        self.robot_name = self.get_parameter('robot_name').get_parameter_value().string_value
+        self.robot_names = self.get_parameter('robot_names').get_parameter_value().string_array_value
+        self.robot_namespaces = self.get_parameter('robot_namespaces').get_parameter_value().string_array_value
         mocap_msg_name = self.get_parameter('odom_msg_name').get_parameter_value().string_value
 
         self.tau_f = self.get_parameter('filter_time_const').get_parameter_value().double_value
         self.dt = 1.0 / self.get_parameter('mocap_freq').get_parameter_value().double_value
 
+        # check that robot_names and robot_namespaces are same length
+        if len(self.robot_names) != len(self.robot_namespaces):
+            self.get_logger().error('robot_names and robot_namespaces must be the same length')
+
         # subscribers
         self.rigid_body_sub = self.create_subscription(mocap_msgs.msg.RigidBodies, '/rigid_bodies', self.rigid_bodies_callback, 10)
 
         # publishers
-        self.odom_pub = self.create_publisher(nav_msgs.msg.Odometry, mocap_msg_name, 10)
+        self.odom_pubs = []
+        for namespace in self.robot_namespaces:
+            pub_name = namespace + '/' + mocap_msg_name
+            self.odom_pubs.append(self.create_publisher(nav_msgs.msg.Odometry, pub_name, 10))
 
         # raw position and quaternion
         self.r_k = None
@@ -58,7 +67,8 @@ class Mocap(Node):
 
         # log
         self.get_logger().info(f'dpos_mocap2map: {self.dr_mocap2map}')
-        self.get_logger().info(f'robot_name: {self.robot_name}')
+        self.get_logger().info(f'robot_names: {self.robot_names}')
+        self.get_logger().info(f'robot_namespaces: {self.robot_namespaces}')
         self.get_logger().info(f'tau_f: {self.tau_f}')
         self.get_logger().info(f'dt: {self.dt}')
 
@@ -66,7 +76,7 @@ class Mocap(Node):
 
         # get data for each rigid body
         for body in msg.rigidbodies:
-            if body.rigid_body_name == self.robot_name:
+            if body.rigid_body_name in self.robot_names:
 
                 # read pose in mocap frame
                 r_map = np.array([body.pose.position.x, body.pose.position.y, body.pose.position.z])
@@ -105,7 +115,9 @@ class Mocap(Node):
                 odom_msg.child_frame_id = 'base_link'
                 odom_msg.pose.pose = pose
                 odom_msg.twist.twist = twist
-                self.odom_pub.publish(odom_msg)
+
+                ind_pub = self.robot_names.index(body.rigid_body_name)
+                self.odom_pubs[ind_pub].publish(odom_msg)
 
             else:
                 self.get_logger().info(f'Ignoring mocap message for body with name {body.rigid_body_name}')
