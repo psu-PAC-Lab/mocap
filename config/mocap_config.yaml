@@ -9,4 +9,4 @@
     robot_namespaces: ['/robot_0', '/robot_11'] # corresponding ROS2 namespace for each robot
     filter_time_const: 0.01 # [sec]
     mocap_freq: 100.0 # [Hz]
-    odom_msg_name: 'odom' # name of the odometry message to publish
+    odom_msg_name: 'mocap' # name of the odometry message to publish
