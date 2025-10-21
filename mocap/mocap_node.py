@@ -93,7 +93,7 @@ class Mocap(Node):
 
                 # read pose in mocap frame
                 r_map = np.array([body.pose.position.x, body.pose.position.y, body.pose.position.z])
-                self.q_k = np.quaternion(body.pose.orientation.w, body.pose.orientation.x, body.pose.orientation.y, body.pose.orientation.z)
+                self.q_k[i_robot] = np.quaternion(body.pose.orientation.w, body.pose.orientation.x, body.pose.orientation.y, body.pose.orientation.z)
 
                 # convert to map frame
                 self.r_k[i_robot] = r_map + self.dr_mocap2map
