@@ -41,6 +41,7 @@ class Mocap(Node):
         self.dt = 1.0 / self.get_parameter('mocap_freq').get_parameter_value().double_value
 
         # check that robot_names and robot_namespaces are same length
+        self.n_robots = len(self.robot_names)
         if len(self.robot_names) != len(self.robot_namespaces):
             self.get_logger().error('robot_names and robot_namespaces must be the same length')
 
@@ -54,16 +55,26 @@ class Mocap(Node):
             self.odom_pubs.append(self.create_publisher(nav_msgs.msg.Odometry, pub_name, 10))
 
         # raw position and quaternion
-        self.r_k = None
-        self.r_km1 = None
-        self.q_k = None
-        self.q_km1 = None
+        self.r_k = []
+        self.r_km1 = []
+        self.q_k = []
+        self.q_km1 = []
+        for _ in range(self.n_robots):
+            self.r_k.append(None)
+            self.r_km1.append(None)
+            self.q_k.append(None)
+            self.q_km1.append(None)
 
         # filtered position and quaternion
-        self.rf_k = None
-        self.rf_km1 = None
-        self.qf_k = None
-        self.qf_km1 = None
+        self.rf_k = []
+        self.rf_km1 = []
+        self.qf_k = []
+        self.qf_km1 = []
+        for _ in range(self.n_robots):
+            self.rf_k.append(None)
+            self.rf_km1.append(None)
+            self.qf_k.append(None)
+            self.qf_km1.append(None)
 
         # log
         self.get_logger().info(f'dpos_mocap2map: {self.dr_mocap2map}')
@@ -77,36 +88,38 @@ class Mocap(Node):
         # get data for each rigid body
         for body in msg.rigidbodies:
             if body.rigid_body_name in self.robot_names:
+                # robot index
+                i_robot = self.robot_names.index(body.rigid_body_name)
 
                 # read pose in mocap frame
                 r_map = np.array([body.pose.position.x, body.pose.position.y, body.pose.position.z])
                 self.q_k = np.quaternion(body.pose.orientation.w, body.pose.orientation.x, body.pose.orientation.y, body.pose.orientation.z)
 
                 # convert to map frame
-                self.r_k = r_map + self.dr_mocap2map
+                self.r_k[i_robot] = r_map + self.dr_mocap2map
 
                 pose = geometry_msgs.msg.Pose()
-                pose.position.x = self.r_k[0]
-                pose.position.y = self.r_k[1]
-                pose.position.z = self.r_k[2]
-                pose.orientation.x = self.q_k.x
-                pose.orientation.y = self.q_k.y
-                pose.orientation.z = self.q_k.z
-                pose.orientation.w = self.q_k.w
+                pose.position.x = self.r_k[i_robot][0]
+                pose.position.y = self.r_k[i_robot][1]
+                pose.position.z = self.r_k[i_robot][2]
+                pose.orientation.x = self.q_k[i_robot].x
+                pose.orientation.y = self.q_k[i_robot].y
+                pose.orientation.z = self.q_k[i_robot].z
+                pose.orientation.w = self.q_k[i_robot].w
 
                 # if first message, initialize and return
-                if self.r_km1 is None:
+                if self.r_km1[i_robot] is None:
 
                     # increment
-                    self.r_km1 = self.r_k
-                    self.q_km1 = self.q_k
-                    self.rf_km1 = self.r_k
-                    self.qf_km1 = self.q_k
+                    self.r_km1[i_robot] = self.r_k[i_robot]
+                    self.q_km1[i_robot] = self.q_k[i_robot]
+                    self.rf_km1[i_robot] = self.r_k[i_robot]
+                    self.qf_km1[i_robot] = self.q_k[i_robot]
                     return
                 
                 # compute twist
                 else:
-                    twist = self.get_twist()
+                    twist = self.get_twist(i_robot)
 
                 # publish odom message
                 odom_msg = nav_msgs.msg.Odometry()
@@ -115,37 +128,35 @@ class Mocap(Node):
                 odom_msg.child_frame_id = 'base_link'
                 odom_msg.pose.pose = pose
                 odom_msg.twist.twist = twist
-
-                ind_pub = self.robot_names.index(body.rigid_body_name)
-                self.odom_pubs[ind_pub].publish(odom_msg)
+                self.odom_pubs[i_robot].publish(odom_msg)
 
             else:
                 self.get_logger().info(f'Ignoring mocap message for body with name {body.rigid_body_name}')
 
     # compute twist
-    def get_twist(self):
+    def get_twist(self, i_robot):
 
         # first order filtering
-        self.rf_k = (1/(2*self.tau_f + self.dt))*((2*self.tau_f-self.dt)*self.rf_km1 + self.dt*(self.r_k + self.r_km1))
-        self.qf_k = (1/(2*self.tau_f + self.dt))*((2*self.tau_f-self.dt)*self.qf_km1 + self.dt*(self.q_k + self.q_km1))
+        self.rf_k[i_robot] = (1/(2*self.tau_f + self.dt))*((2*self.tau_f-self.dt)*self.rf_km1[i_robot] + self.dt*(self.r_k[i_robot] + self.r_km1[i_robot]))
+        self.qf_k[i_robot] = (1/(2*self.tau_f + self.dt))*((2*self.tau_f-self.dt)*self.qf_km1[i_robot] + self.dt*(self.q_k[i_robot] + self.q_km1[i_robot]))
 
         # compute derivatives
-        v_k = (self.rf_k - self.rf_km1)/self.dt
-        q_dot_k = (self.qf_k - self.qf_km1)/self.dt
+        v_k = (self.rf_k[i_robot] - self.rf_km1[i_robot])/self.dt
+        q_dot_k = (self.qf_k[i_robot] - self.qf_km1[i_robot])/self.dt
 
         # compute linear velocity
         q_v = np.quaternion(0, v_k[0], v_k[1], v_k[2])
-        q_vb = self.q_k.inverse()*q_v*self.q_k
+        q_vb = self.q_k.inverse()*q_v*self.q_k[i_robot]
         v = np.array([q_vb.x, q_vb.y, q_vb.z])
         
         # angular velocity
-        omega = qdot_2_pqr(self.qf_k, q_dot_k)
+        omega = qdot_2_pqr(self.qf_k[i_robot], q_dot_k)
 
         # increment
-        self.r_km1 = self.r_k
-        self.q_km1 = self.q_k
-        self.rf_km1 = self.rf_k
-        self.qf_km1 = self.qf_k
+        self.r_km1[i_robot] = self.r_k[i_robot]
+        self.q_km1[i_robot] = self.q_k[i_robot]
+        self.rf_km1[i_robot] = self.rf_k[i_robot]
+        self.qf_km1[i_robot] = self.qf_k[i_robot]
 
         # twist
         twist = geometry_msgs.msg.Twist()
