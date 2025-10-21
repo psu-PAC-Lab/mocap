@@ -146,7 +146,7 @@ class Mocap(Node):
 
         # compute linear velocity
         q_v = np.quaternion(0, v_k[0], v_k[1], v_k[2])
-        q_vb = self.q_k.inverse()*q_v*self.q_k[i_robot]
+        q_vb = self.q_k[i_robot].inverse()*q_v*self.q_k[i_robot]
         v = np.array([q_vb.x, q_vb.y, q_vb.z])
         
         # angular velocity
